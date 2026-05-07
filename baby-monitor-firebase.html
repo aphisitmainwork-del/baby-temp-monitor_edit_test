@@ -1,0 +1,571 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Baby Temp Monitor</title>
+<link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@300;400;500&family=Syne:wght@400;700;800&display=swap" rel="stylesheet">
+
+<!-- ===== FIREBASE SDK ===== -->
+<script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-database-compat.js"></script>
+
+<style>
+  :root {
+    --bg: #0a0e1a;
+    --surface: #111827;
+    --surface2: #1a2235;
+    --border: #1f2d45;
+    --green: #00e5a0;
+    --yellow: #ffd166;
+    --red: #ff4d6d;
+    --blue: #4da6ff;
+    --text: #e8f0fe;
+    --muted: #4a5a7a;
+    --glow-green: 0 0 30px rgba(0,229,160,0.25);
+    --glow-red: 0 0 30px rgba(255,77,109,0.3);
+    --glow-yellow: 0 0 30px rgba(255,209,102,0.25);
+  }
+
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: 'DM Mono', monospace;
+    min-height: 100vh;
+    overflow-x: hidden;
+  }
+
+  body::before {
+    content: '';
+    position: fixed;
+    inset: 0;
+    background-image:
+      linear-gradient(rgba(77,166,255,0.03) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(77,166,255,0.03) 1px, transparent 1px);
+    background-size: 40px 40px;
+    pointer-events: none;
+    z-index: 0;
+  }
+
+  .wrap {
+    position: relative;
+    z-index: 1;
+    max-width: 900px;
+    margin: 0 auto;
+    padding: 32px 20px;
+  }
+
+  header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 32px;
+    flex-wrap: wrap;
+    gap: 16px;
+  }
+
+  .logo { display: flex; align-items: center; gap: 12px; }
+
+  .logo-icon {
+    width: 42px; height: 42px;
+    background: linear-gradient(135deg, var(--green), #00b8ff);
+    border-radius: 12px;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 20px;
+    box-shadow: var(--glow-green);
+  }
+
+  .logo-text { font-family: 'Syne', sans-serif; font-weight: 800; font-size: 18px; }
+  .logo-sub { font-size: 10px; color: var(--muted); letter-spacing: 2px; text-transform: uppercase; margin-top: 1px; }
+
+  .conn-badge {
+    display: flex; align-items: center; gap: 6px;
+    font-size: 11px; letter-spacing: 1px;
+    padding: 6px 12px;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    transition: all 0.3s;
+  }
+
+  .conn-badge.connected { color: var(--green); border-color: rgba(0,229,160,0.3); }
+  .conn-badge.disconnected { color: var(--red); border-color: rgba(255,77,109,0.3); }
+  .conn-badge.connecting { color: var(--yellow); border-color: rgba(255,209,102,0.3); }
+
+  .conn-dot {
+    width: 7px; height: 7px;
+    border-radius: 50%;
+    background: currentColor;
+  }
+
+  .conn-badge.connected .conn-dot { animation: pulse 1.5s infinite; }
+
+  @keyframes pulse { 0%,100%{opacity:1} 50%{opacity:0.3} }
+
+  /* Device Bar */
+  .device-bar {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    padding: 16px 20px;
+    margin-bottom: 24px;
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    flex-wrap: wrap;
+  }
+
+  .device-label { font-size: 10px; letter-spacing: 2px; text-transform: uppercase; color: var(--muted); white-space: nowrap; }
+
+  .device-chips { display: flex; gap: 8px; flex-wrap: wrap; }
+
+  .chip {
+    padding: 7px 16px;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    background: transparent;
+    color: var(--muted);
+    font-family: 'DM Mono', monospace;
+    font-size: 12px;
+    cursor: pointer;
+    transition: all 0.2s;
+    display: flex; align-items: center; gap: 6px;
+  }
+
+  .chip:hover { border-color: var(--blue); color: var(--text); }
+  .chip.active { background: rgba(77,166,255,0.12); border-color: var(--blue); color: var(--blue); }
+
+  .chip .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--muted); }
+  .chip.active .dot { background: var(--green); box-shadow: 0 0 6px var(--green); animation: pulse 2s infinite; }
+
+  /* Main Card */
+  .main-card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 24px;
+    padding: 36px;
+    margin-bottom: 20px;
+    position: relative;
+    overflow: hidden;
+    transition: box-shadow 0.5s, border-color 0.5s;
+  }
+
+  .main-card.status-normal { box-shadow: var(--glow-green); border-color: rgba(0,229,160,0.2); }
+  .main-card.status-warn   { box-shadow: var(--glow-yellow); border-color: rgba(255,209,102,0.2); }
+  .main-card.status-danger { box-shadow: var(--glow-red); border-color: rgba(255,77,109,0.2); }
+
+  .card-bg-glow {
+    position: absolute; width: 300px; height: 300px;
+    border-radius: 50%; top: -80px; right: -80px;
+    opacity: 0.06; transition: background 0.5s; pointer-events: none;
+  }
+
+  .status-normal .card-bg-glow { background: var(--green); }
+  .status-warn   .card-bg-glow { background: var(--yellow); }
+  .status-danger .card-bg-glow { background: var(--red); }
+
+  .card-top { display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 28px; }
+
+  .device-name { font-family: 'Syne', sans-serif; font-weight: 700; font-size: 14px; }
+  .device-id { font-size: 11px; color: var(--muted); margin-top: 3px; }
+
+  .status-pill {
+    padding: 6px 14px; border-radius: 999px;
+    font-size: 11px; font-weight: 500; letter-spacing: 1px; text-transform: uppercase;
+  }
+
+  .pill-normal { background: rgba(0,229,160,0.1); color: var(--green); border: 1px solid rgba(0,229,160,0.3); }
+  .pill-warn   { background: rgba(255,209,102,0.1); color: var(--yellow); border: 1px solid rgba(255,209,102,0.3); }
+  .pill-danger { background: rgba(255,77,109,0.1); color: var(--red); border: 1px solid rgba(255,77,109,0.3); }
+
+  .temp-display { display: flex; align-items: flex-end; gap: 8px; margin-bottom: 8px; }
+
+  .temp-num {
+    font-family: 'Syne', sans-serif; font-weight: 800;
+    font-size: 88px; line-height: 1; letter-spacing: -4px; transition: color 0.5s;
+  }
+
+  .status-normal .temp-num { color: var(--green); }
+  .status-warn   .temp-num { color: var(--yellow); }
+  .status-danger .temp-num { color: var(--red); }
+
+  .temp-unit { font-family: 'Syne', sans-serif; font-size: 28px; font-weight: 700; color: var(--muted); margin-bottom: 16px; }
+  .temp-desc { font-size: 13px; color: var(--muted); margin-bottom: 24px; }
+
+  .stats-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+
+  .stat-box { background: var(--surface2); border: 1px solid var(--border); border-radius: 14px; padding: 14px 16px; }
+  .stat-label { font-size: 10px; color: var(--muted); letter-spacing: 1.5px; text-transform: uppercase; margin-bottom: 8px; }
+  .stat-val { font-family: 'Syne', sans-serif; font-size: 22px; font-weight: 700; color: var(--text); }
+  .stat-val.green { color: var(--green); }
+  .stat-val.yellow { color: var(--yellow); }
+  .stat-val.red { color: var(--red); }
+
+  /* Chart */
+  .history-card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 24px;
+    padding: 28px;
+    margin-bottom: 20px;
+  }
+
+  .section-title {
+    font-family: 'Syne', sans-serif; font-weight: 700;
+    font-size: 13px; letter-spacing: 1px; text-transform: uppercase;
+    color: var(--muted); margin-bottom: 20px;
+  }
+
+  .chart-wrap { width: 100%; height: 120px; position: relative; }
+  svg.chart { width: 100%; height: 100%; overflow: visible; }
+
+  /* Log */
+  .log-card { background: var(--surface); border: 1px solid var(--border); border-radius: 24px; padding: 28px; }
+  .log-list { display: flex; flex-direction: column; gap: 10px; }
+
+  .log-item {
+    display: flex; align-items: center; gap: 12px;
+    padding: 12px 14px;
+    background: var(--surface2); border: 1px solid var(--border); border-radius: 12px;
+    font-size: 12px;
+    animation: fadeIn 0.4s ease;
+  }
+
+  @keyframes fadeIn { from{opacity:0;transform:translateY(-6px)} to{opacity:1;transform:translateY(0)} }
+
+  .log-dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }
+  .log-dot.green  { background: var(--green); }
+  .log-dot.yellow { background: var(--yellow); }
+  .log-dot.red    { background: var(--red); }
+
+  .log-msg { flex: 1; color: var(--text); }
+  .log-time { color: var(--muted); font-size: 11px; white-space: nowrap; }
+
+  /* No data state */
+  .no-data {
+    text-align: center; padding: 40px 20px;
+    color: var(--muted); font-size: 13px; line-height: 2;
+  }
+
+  .no-data .icon { font-size: 36px; margin-bottom: 12px; }
+
+  .footer { text-align: center; margin-top: 28px; font-size: 11px; color: var(--muted); letter-spacing: 1px; }
+
+  @media (max-width: 480px) {
+    .temp-num { font-size: 64px; }
+    .main-card { padding: 24px; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <header>
+    <div class="logo">
+      <div class="logo-icon">👶</div>
+      <div>
+        <div class="logo-text">BabyTemp</div>
+        <div class="logo-sub">IoT Monitor</div>
+      </div>
+    </div>
+    <div class="conn-badge connecting" id="connBadge">
+      <div class="conn-dot"></div>
+      <span id="connText">กำลังเชื่อมต่อ...</span>
+    </div>
+  </header>
+
+  <!-- Device Selector -->
+  <div class="device-bar">
+    <span class="device-label">กล่อง ID</span>
+    <div class="device-chips" id="chipList">
+      <span style="color:var(--muted);font-size:12px">รอข้อมูลจาก Firebase...</span>
+    </div>
+  </div>
+
+  <!-- Main Card -->
+  <div class="main-card status-normal" id="mainCard">
+    <div class="card-bg-glow"></div>
+    <div class="card-top">
+      <div>
+        <div class="device-name" id="cardName">—</div>
+        <div class="device-id" id="cardId">ID: —</div>
+      </div>
+      <div class="status-pill pill-normal" id="statusPill">รอข้อมูล</div>
+    </div>
+    <div class="temp-display">
+      <div class="temp-num" id="tempNum">--.-</div>
+      <div class="temp-unit">°C</div>
+    </div>
+    <div class="temp-desc" id="tempDesc">รอรับข้อมูลจาก ESP32...</div>
+    <div class="stats-row">
+      <div class="stat-box">
+        <div class="stat-label">Max วันนี้</div>
+        <div class="stat-val yellow" id="statMax">--.-</div>
+      </div>
+      <div class="stat-box">
+        <div class="stat-label">Min วันนี้</div>
+        <div class="stat-val green" id="statMin">--.-</div>
+      </div>
+      <div class="stat-box">
+        <div class="stat-label">อัปเดต</div>
+        <div class="stat-val" id="statTime" style="font-size:14px">--:--</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- History Chart -->
+  <div class="history-card">
+    <div class="section-title">📈 อุณหภูมิย้อนหลัง</div>
+    <div class="chart-wrap">
+      <svg class="chart" id="chartSvg" viewBox="0 0 800 120" preserveAspectRatio="none">
+        <text x="400" y="65" text-anchor="middle" fill="#4a5a7a" font-size="14" font-family="DM Mono">รอข้อมูล...</text>
+      </svg>
+    </div>
+  </div>
+
+  <!-- Alert Log -->
+  <div class="log-card">
+    <div class="section-title">🔔 บันทึกแจ้งเตือน</div>
+    <div class="log-list" id="logList">
+      <div class="no-data">
+        <div class="icon">📡</div>
+        รอเชื่อมต่อ Firebase<br>
+        ใส่ config ด้านล่างของ script ก่อนครับ
+      </div>
+    </div>
+  </div>
+
+  <div class="footer">ESP32 WROVER-IE + DS18B20 + Firebase Realtime DB</div>
+</div>
+
+<script>
+// ============================================================
+// 🔥 STEP 1: ใส่ Firebase Config ที่นี่
+// ไปที่ Firebase Console → Project Settings → Your Apps → SDK setup
+// ============================================================
+const firebaseConfig = {
+  apiKey:            "AIzaSyDrqW1oA38a1zfdY80RTYh6FXdLXQXd5G0",
+  authDomain:        "baby-temp-monitor.firebaseapp.com",
+  databaseURL:       "https://baby-temp-monitor-default-rtdb.asia-southeast1.firebasedatabase.app",
+  projectId:         "baby-temp-monitor",
+  storageBucket:     "baby-temp-monitor.firebasestorage.app",
+  messagingSenderId: "387409735973",
+  appId:             "1:387409735973:web:db34a377bf1bbe54136acc"
+};
+
+// ============================================================
+// 🔥 STEP 2: โครงสร้างข้อมูลใน Firebase ที่ ESP32 จะส่งมา
+// /devices/BABY-001/temp      → 37.2
+// /devices/BABY-001/status    → "normal"
+// /devices/BABY-001/updated   → 1713800000000 (timestamp)
+// /devices/BABY-001/history   → [ 37.1, 37.2, 37.3, ... ]
+// ============================================================
+
+// ============================================================
+// 🔥 STEP 3: เพิ่มหรือแก้ Device ID ให้ตรงกับ ESP32
+// ============================================================
+const DEVICE_IDS = [
+  "BABY-001",
+  "BABY-002",
+  "BABY-003",
+  "BABY-TEST-001",
+  // "BABY-002",  // เพิ่มได้เรื่อยๆ
+];
+
+// เกณฑ์อุณหภูมิ (ปรับได้)
+const TEMP_LOW    = 36.0;
+const TEMP_NORMAL = 37.5;
+const TEMP_HIGH   = 38.0;
+
+// ============================================================
+// ระบบหลัก — ไม่ต้องแก้ด้านล่างนี้
+// ============================================================
+firebase.initializeApp(firebaseConfig);
+const db = firebase.database();
+
+let activeDevice = DEVICE_IDS[0];
+let deviceData   = {};
+let logs         = [];
+
+// เก็บ listener เพื่อ unsubscribe เวลาเปลี่ยน device
+let activeListener = null;
+
+// ===== Connection Status =====
+db.ref('.info/connected').on('value', snap => {
+  const badge = document.getElementById('connBadge');
+  const text  = document.getElementById('connText');
+  if (snap.val() === true) {
+    badge.className = 'conn-badge connected';
+    text.textContent = 'LIVE';
+    addLog('[SYSTEM] เชื่อมต่อ Firebase สำเร็จ', 'green');
+  } else {
+    badge.className = 'conn-badge disconnected';
+    text.textContent = 'ขาดการเชื่อมต่อ';
+  }
+});
+
+// ===== Build Device Chips =====
+function buildChips() {
+  const el = document.getElementById('chipList');
+  el.innerHTML = '';
+  DEVICE_IDS.forEach(id => {
+    const chip = document.createElement('button');
+    chip.className = 'chip' + (id === activeDevice ? ' active' : '');
+    chip.innerHTML = `<span class="dot"></span>${id}`;
+    chip.onclick = () => {
+      activeDevice = id;
+      buildChips();
+      listenToDevice(id);
+    };
+    el.appendChild(chip);
+  });
+}
+
+// ===== Listen to Firebase Realtime =====
+function listenToDevice(deviceId) {
+  // ยกเลิก listener เก่าก่อน
+  if (activeListener) activeListener.off();
+
+  const ref = db.ref(`devices/${deviceId}`);
+  activeListener = ref;
+
+  ref.on('value', snap => {
+    const data = snap.val();
+    if (!data) {
+      showNoData(deviceId);
+      return;
+    }
+    deviceData[deviceId] = data;
+    renderCard(deviceId, data);
+  });
+}
+
+// ===== แสดงผลเมื่อไม่มีข้อมูล =====
+function showNoData(deviceId) {
+  document.getElementById('cardName').textContent = deviceId;
+  document.getElementById('cardId').textContent   = 'ID: ' + deviceId;
+  document.getElementById('tempNum').textContent  = '--.-';
+  document.getElementById('tempDesc').textContent = 'ยังไม่มีข้อมูลจาก ESP32';
+  document.getElementById('statusPill').textContent  = 'ไม่มีข้อมูล';
+  document.getElementById('statusPill').className    = 'status-pill pill-warn';
+}
+
+// ===== Get Status =====
+function getStatus(t) {
+  if (t < TEMP_LOW)    return { cls: 'status-warn',   pill: 'pill-warn',   text: 'ตัวเย็น', desc: 'อุณหภูมิต่ำกว่าปกติ ⚠️', logColor: 'yellow' };
+  if (t <= TEMP_NORMAL) return { cls: 'status-normal', pill: 'pill-normal', text: 'ปกติ',   desc: 'อุณหภูมิปกติ — ทารกสบายดี ✓', logColor: 'green' };
+  if (t <= TEMP_HIGH)  return { cls: 'status-warn',   pill: 'pill-warn',   text: 'ไข้ต่ำ', desc: 'ไข้ต่ำ — ควรเฝ้าระวัง ⚠️', logColor: 'yellow' };
+  return                      { cls: 'status-danger', pill: 'pill-danger', text: 'ไข้สูง!', desc: 'ไข้สูง! ควรปรึกษาแพทย์ทันที 🚨', logColor: 'red' };
+}
+
+// ===== Render Card =====
+function renderCard(deviceId, data) {
+  const temp = parseFloat(data.temp) || 0;
+  const st   = getStatus(temp);
+  const hist = data.history ? Object.values(data.history) : [temp];
+
+  // Card status
+  const card = document.getElementById('mainCard');
+  card.className = 'main-card ' + st.cls;
+
+  document.getElementById('cardName').textContent  = data.name || deviceId;
+  document.getElementById('cardId').textContent    = 'ID: ' + deviceId;
+  document.getElementById('tempNum').textContent   = temp.toFixed(1);
+  document.getElementById('tempDesc').textContent  = st.desc;
+
+  const pill = document.getElementById('statusPill');
+  pill.className   = 'status-pill ' + st.pill;
+  pill.textContent = st.text;
+
+  // Stats
+  if (hist.length) {
+    const max = Math.max(...hist).toFixed(1);
+    const min = Math.min(...hist).toFixed(1);
+    document.getElementById('statMax').textContent = max;
+    document.getElementById('statMin').textContent = min;
+    document.getElementById('statMax').className   = 'stat-val ' + getStatus(parseFloat(max)).logColor;
+    document.getElementById('statMin').className   = 'stat-val ' + getStatus(parseFloat(min)).logColor;
+  }
+
+  // Updated time
+  const updTime = data.updated ? new Date(data.updated) : new Date();
+  document.getElementById('statTime').textContent =
+    updTime.getHours().toString().padStart(2,'0') + ':' +
+    updTime.getMinutes().toString().padStart(2,'0');
+
+  // Chart & Log
+  drawChart(hist);
+  if (st.cls !== 'status-normal') {
+    addLog(`[${deviceId}] ${st.text} — ${temp.toFixed(1)} °C`, st.logColor);
+  }
+}
+
+// ===== Draw Chart =====
+function drawChart(hist) {
+  const svg = document.getElementById('chartSvg');
+  if (hist.length < 2) { svg.innerHTML = ''; return; }
+
+  const W = 800, H = 120, PAD = 10;
+  const min = Math.min(...hist) - 0.5;
+  const max = Math.max(...hist) + 0.5;
+  const toX = i => PAD + (i / (hist.length - 1)) * (W - PAD * 2);
+  const toY = v => H - PAD - ((v - min) / (max - min)) * (H - PAD * 2);
+
+  const dangerY = toY(TEMP_HIGH);
+  const normalY = toY(TEMP_LOW);
+
+  let path = `M ${toX(0)} ${toY(hist[0])}`;
+  for (let i = 1; i < hist.length; i++) path += ` L ${toX(i)} ${toY(hist[i])}`;
+
+  let fill = `M ${toX(0)} ${H} L ${toX(0)} ${toY(hist[0])}`;
+  for (let i = 1; i < hist.length; i++) fill += ` L ${toX(i)} ${toY(hist[i])}`;
+  fill += ` L ${toX(hist.length - 1)} ${H} Z`;
+
+  const lastX  = toX(hist.length - 1);
+  const lastY  = toY(hist[hist.length - 1]);
+  const status = getStatus(hist[hist.length - 1]);
+  const color  = status.cls === 'status-normal' ? '#00e5a0' : status.cls === 'status-warn' ? '#ffd166' : '#ff4d6d';
+
+  svg.innerHTML = `
+    <defs>
+      <linearGradient id="fillGrad" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0%" stop-color="${color}" stop-opacity="0.18"/>
+        <stop offset="100%" stop-color="${color}" stop-opacity="0"/>
+      </linearGradient>
+    </defs>
+    <line x1="${PAD}" y1="${dangerY}" x2="${W-PAD}" y2="${dangerY}" stroke="#ff4d6d" stroke-width="0.8" stroke-dasharray="4,4" opacity="0.4"/>
+    <text x="${W-PAD+4}" y="${dangerY+4}" fill="#ff4d6d" font-size="9" opacity="0.6">38°</text>
+    <line x1="${PAD}" y1="${normalY}" x2="${W-PAD}" y2="${normalY}" stroke="#00e5a0" stroke-width="0.8" stroke-dasharray="4,4" opacity="0.3"/>
+    <text x="${W-PAD+4}" y="${normalY+4}" fill="#00e5a0" font-size="9" opacity="0.5">36°</text>
+    <path d="${fill}" fill="url(#fillGrad)"/>
+    <path d="${path}" fill="none" stroke="${color}" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+    <circle cx="${lastX}" cy="${lastY}" r="5" fill="${color}" opacity="0.9"/>
+    <circle cx="${lastX}" cy="${lastY}" r="9" fill="${color}" opacity="0.2"/>
+  `;
+}
+
+// ===== Add Log =====
+function addLog(msg, color) {
+  const now  = new Date();
+  const time = now.getHours().toString().padStart(2,'0') + ':' +
+             now.getMinutes().toString().padStart(2,'0'); 
+  logs.unshift({ msg, color, time });
+  if (logs.length > 8) logs.pop();
+
+  const el = document.getElementById('logList');
+  el.innerHTML = logs.map(l => `
+    <div class="log-item">
+      <div class="log-dot ${l.color}"></div>
+      <div class="log-msg">${l.msg}</div>
+      <div class="log-time">${l.time}</div>
+    </div>
+  `).join('');
+}
+
+// ===== Init =====
+buildChips();
+listenToDevice(activeDevice);
+</script>
+</body>
+</html>
